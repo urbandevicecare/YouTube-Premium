@@ -290,6 +290,6 @@ class KeyHandler(
     companion object {
         private const val DOUBLE_BACK_DELAY_MS = 2000L
         private const val LONG_PRESS_BACK_MS = 500L
-        private const val DPAD_REPEAT_INTERVAL_MS = 90L
+        private const val DPAD_REPEAT_INTERVAL_MS = 75L
     }
 }

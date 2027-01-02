@@ -43,7 +43,8 @@ object TvLauncherCardRenderer {
     private const val MIN_VALID_JPEG_BYTES = 1024L
     private const val HTTP_TIMEOUT_MS = 5000
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 6 * 1024 * 1024
-    internal const val CACHE_KEY_PREFIX = "card_v5_"
+    internal const val CACHE_KEY_PREFIX = "card_v6_"
+    internal const val BOTTOM_GRADIENT_START_Y = 340f
     private const val FOOTBALL_FALLBACK_ASSET = "football-poster.jpg"
 
     fun clearLegacyCachedCards(context: Context) {
@@ -465,6 +466,29 @@ object TvLauncherCardRenderer {
         val dst = RectF(left, top, left + drawW, top + drawH)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, dst, paint)
+        drawBottomLegibilityGradient(canvas)
+    }
+
+    /**
+     * Leaves the upper cover artwork bright and unfiltered while adding a smooth bottom-only
+     * black gradient behind title and description copy for crisp TV home-screen legibility.
+     */
+    private fun drawBottomLegibilityGradient(canvas: Canvas) {
+        val gradientStartY = BOTTOM_GRADIENT_START_Y
+        val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, gradientStartY, 0f, CARD_HEIGHT.toFloat(),
+                intArrayOf(
+                    Color.argb(0, 4, 6, 10),
+                    Color.argb(128, 4, 6, 10),
+                    Color.argb(214, 4, 6, 10),
+                    Color.argb(245, 4, 6, 10)
+                ),
+                floatArrayOf(0f, 0.42f, 0.74f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, gradientStartY, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), scrimPaint)
     }
 
     private fun drawContainedBadgeLayout(canvas: Canvas, _unused: Bitmap?, isSports: Boolean) {

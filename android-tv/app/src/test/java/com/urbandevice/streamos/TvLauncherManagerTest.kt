@@ -367,7 +367,17 @@ class TvLauncherManagerTest {
         val richCard = emptyMetaMovie.copy(subtitle = "Sci-Fi • Thriller", description = "A thief steals corporate secrets through dream-sharing.")
         assertEquals("Sci-Fi • Thriller — A thief steals corporate secrets through dream-sharing.", TvLauncherManager.buildFocusedDescription(richCard))
 
-        assertTrue(TvLauncherManager.CARD_RENDER_SCHEMA_VERSION >= 7)
-        assertEquals("card_v5_", TvLauncherCardRenderer.CACHE_KEY_PREFIX)
+        assertTrue(TvLauncherManager.CARD_RENDER_SCHEMA_VERSION >= 8)
+        assertEquals("card_v6_", TvLauncherCardRenderer.CACHE_KEY_PREFIX)
+        assertTrue(
+            "Bottom gradient should leave upper artwork vivid",
+            TvLauncherCardRenderer.BOTTOM_GRADIENT_START_Y in 300f..420f
+        )
+
+        val managerSrc = listOf(
+            File("src/main/java/com/urbandevice/streamos/TvLauncherManager.kt"),
+            File("app/src/main/java/com/urbandevice/streamos/TvLauncherManager.kt")
+        ).firstOrNull { it.isFile }?.readText() ?: error("Could not locate TvLauncherManager.kt")
+        assertTrue("WatchNext mutations must be guarded by WATCH_NEXT_LOCK", managerSrc.contains("synchronized(WATCH_NEXT_LOCK)"))
     }
 }

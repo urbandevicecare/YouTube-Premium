@@ -56,4 +56,19 @@ class ErrorOverlayPolicyTest {
             )
         )
     }
+
+    @Test
+    fun defaultsToProductionServerOnRealDevicesAndEmulatorLoopbackOnEmulator() {
+        assertTrue(
+            MainActivity.resolveDefaultStreamOsUrl(isEmulator = false) ==
+                TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+        )
+        assertFalse(
+            MainActivity.resolveDefaultStreamOsUrl(isEmulator = false).contains("192.168.1.2")
+        )
+        assertTrue(
+            MainActivity.resolveDefaultStreamOsUrl(isEmulator = true) ==
+                MainActivity.DEFAULT_EMULATOR_STREAMOS_URL
+        )
+    }
 }

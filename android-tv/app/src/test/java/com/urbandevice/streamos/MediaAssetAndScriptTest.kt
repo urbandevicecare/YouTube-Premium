@@ -166,13 +166,18 @@ class MediaAssetAndScriptTest {
         assertFalse("adblock.js must be removed from standalone StreamOS", File(assetsDir, "adblock.js").exists())
         assertTrue("iframe_bridge.js must exist in assets", File(assetsDir, "iframe_bridge.js").isFile)
 
-        val mainDir = assetsDir.parentFile
-        val appDir = mainDir.parentFile.parentFile
+        val mainDir = assetsDir.absoluteFile.parentFile ?: error("Missing main directory")
+        val appDir = mainDir.parentFile?.parentFile ?: error("Missing app directory")
         val mainActivityFile = File(mainDir, "java/com/urbandevice/streamos/MainActivity.kt")
         val src = mainActivityFile.readText()
 
         assertTrue("MainActivity must use StreamOSTV User-Agent", MainActivity.ANDROID_TV_USER_AGENT.contains("StreamOSTV/"))
         assertTrue("MainActivity must request media AudioFocus", src.contains("requestMediaAudioFocus"))
+        assertFalse("ExoPlayer must NOT handle audio focus internally (prevents self-pause loop)", MainActivity.EXOPLAYER_HANDLES_AUDIO_FOCUS)
+        assertTrue("MainActivity must pass EXOPLAYER_HANDLES_AUDIO_FOCUS to ExoPlayer", src.contains("player.setAudioAttributes(media3Attrs, EXOPLAYER_HANDLES_AUDIO_FOCUS)"))
+        assertTrue("MainActivity must use dedicated watchNextExecutor", src.contains("watchNextExecutor"))
+        assertTrue("MainActivity must guard startup load with timeout watchdog", src.contains("startupLoadTimeoutRunnable"))
+        assertTrue("MainActivity must use StreamOSTV/1.3.1 User-Agent", MainActivity.ANDROID_TV_USER_AGENT.contains("StreamOSTV/1.3.1"))
         assertTrue("MainActivity must use CONTENT_TYPE_MOVIE for media audio", src.contains("CONTENT_TYPE_MOVIE"))
         assertTrue("MainActivity must lock WebView hwVp9/hwAv1 off", src.contains("\"hwAv1\":false,\"hwVp9\":false"))
         assertTrue("MainActivity must lock WebView hwSurround off", src.contains("\"hwSurround\":false"))

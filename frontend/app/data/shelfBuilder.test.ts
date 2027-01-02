@@ -398,7 +398,7 @@ test('MyListView overlays compact top-right remove x button on saved cards and h
   assert.ok(cssSrc.includes('.tv-mylist-remove-badge {'), 'styles.css must define solid zero-blur TV remove badge')
   assert.ok(cssSrc.includes('html.tv-mode .saved-card-wrap:has(.netflix-expand-card):hover'), 'styles.css must disable hover scale transform in TV mode')
   assert.equal(cssSrc.slice(cssSrc.indexOf('.tv-mylist-edit-btn {'), cssSrc.indexOf('html.tv-mode .poster-card.is-tv-remove-mode:focus .card-frame')).includes('backdrop-filter'), false, 'TV My List remove styles must avoid backdrop-filter')
-  assert.ok(cssSrc.includes('translate3d(calc(-100% - 11px), -50%, 0)'), 'styles.css must keep a subtle closed-state peek of .tv-side-rail')
+  assert.ok(cssSrc.includes('translate3d(calc(-100% + 2px), -50%, 0)'), 'styles.css must keep a subtle closed-state peek of .tv-side-rail')
   assert.ok(cssSrc.includes('html.tv-mode .tv-side-rail {'), 'styles.css must allow GPU-composited slide transition on .tv-side-rail in TV mode')
   assert.ok(cssSrc.includes('body:has(.onboarding-overlay) .tv-side-rail:not(.is-open)'), 'styles.css must hide closed peek rail during onboarding/dialogs')
 

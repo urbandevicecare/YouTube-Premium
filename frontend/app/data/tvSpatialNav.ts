@@ -364,6 +364,7 @@ function getContainerTag(el: HTMLElement, selector: string, prefix: string, map:
 }
 
 function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean {
+  if (el.hasAttribute('disabled') || el.hidden || el.getAttribute('aria-hidden') === 'true') return false
   if (el.getAttribute('tabindex') === '-1') return false
   if (
     el.classList.contains('cw-remove-btn') ||
@@ -388,17 +389,20 @@ function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean 
   if (el.closest('[inert], [aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
     return false
   }
-  const style = window.getComputedStyle(el)
-  if (
-    style.display === 'none' ||
-    style.visibility === 'hidden' ||
-    style.pointerEvents === 'none' ||
-    style.opacity === '0'
-  ) {
-    return false
-  }
-  if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && !el.closest('.watch-tv-fullscreen, dialog[open]')) {
-    return false
+  const inCssCopy = Boolean(el.closest('.tv-css-carousel-copy'))
+  if (el.offsetParent === null || inCssCopy) {
+    const style = window.getComputedStyle(el)
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.pointerEvents === 'none' ||
+      style.opacity === '0'
+    ) {
+      return false
+    }
+    if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && !el.closest('.watch-tv-fullscreen, dialog[open]')) {
+      return false
+    }
   }
   if (!requireBox) return true
   const rect = el.getBoundingClientRect()
@@ -425,13 +429,33 @@ let focusDomObserver: MutationObserver | null = null
 
 function ensureFocusDomObserver(): void {
   if (focusDomObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-  focusDomObserver = new MutationObserver(() => {
-    focusDomVersion += 1
+  focusDomObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type === 'childList') {
+        focusDomVersion += 1
+        return
+      }
+      if (m.attributeName === 'class') {
+        const el = m.target as HTMLElement | null
+        const prev = m.oldValue ?? ''
+        const next = el?.getAttribute?.('class') ?? ''
+        const stateClasses = ['is-open', 'is-hidden', 'active']
+        const changed = stateClasses.some((cls) => prev.includes(cls) !== next.includes(cls))
+        if (changed) {
+          focusDomVersion += 1
+          return
+        }
+        continue
+      }
+      focusDomVersion += 1
+      return
+    }
   })
   focusDomObserver.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: ['class', 'hidden', 'aria-hidden', 'tabindex', 'open', 'disabled', 'inert', 'href'],
   })
   window.addEventListener('resize', () => {
@@ -888,6 +912,59 @@ function syncFocusToVisibleHeroSlide(active: HTMLElement | null): HTMLElement | 
   return nextBtn
 }
 
+function stepHorizontalTrackFastPath(active: HTMLElement | null, dir: SpatialDirection): boolean {
+  if (!active || (dir !== 'left' && dir !== 'right')) return false
+  const track = active.closest<HTMLElement>(
+    '.row-track, .home-guide-strip, .genre-filter-group, .channels-row, .settings-tabs, .channel-modal-cats, .kickoff-alert-banner',
+  )
+  if (!track || track.closest('.epg-track-row')) return false
+  const items = Array.from(track.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) =>
+    isElementFocusableVisible(el, false),
+  )
+  const idx = items.indexOf(active)
+  if (idx === -1) return false
+  const nextIdx = dir === 'right' ? idx + 1 : idx - 1
+  if (nextIdx >= 0 && nextIdx < items.length) {
+    const nextEl = items[nextIdx]
+    lastSpatialScrolledEl = nextEl
+    nextEl.focus({ preventScroll: true })
+    if (document.activeElement === nextEl) {
+      rememberFocusedRect(nextEl)
+      scrollFocusedTargetIntoView(nextEl)
+    }
+    window.requestAnimationFrame(() => {
+      if (lastSpatialScrolledEl === nextEl) lastSpatialScrolledEl = null
+    })
+    return true
+  }
+  if (
+    dir === 'left' &&
+    idx === 0 &&
+    !active.closest('.tv-side-rail, .watch-tv-fullscreen, .player-stage, dialog[open], input, textarea, select') &&
+    typeof window.__streamos_openTvMenu === 'function'
+  ) {
+    return Boolean(window.__streamos_openTvMenu())
+  }
+  return false
+}
+
+function stepSideRailVerticalFastPath(active: HTMLElement | null, dir: SpatialDirection): boolean {
+  if (!active || (dir !== 'up' && dir !== 'down')) return false
+  const rail = active.closest<HTMLElement>('.tv-side-rail')
+  if (!rail) return false
+  const items = Array.from(rail.querySelectorAll<HTMLElement>('.tv-rail-item')).filter((el) =>
+    isElementFocusableVisible(el, false),
+  )
+  const idx = items.indexOf(active)
+  if (idx === -1) return false
+  const nextIdx = dir === 'down' ? idx + 1 : idx - 1
+  if (nextIdx >= 0 && nextIdx < items.length) {
+    items[nextIdx].focus({ preventScroll: true })
+    return true
+  }
+  return true
+}
+
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const active = document.activeElement as HTMLElement | null
   if (dir === 'right' && active?.closest('.tv-side-rail.is-open')) {
@@ -895,6 +972,8 @@ function handleSpatialArrowKey(dir: SpatialDirection): boolean {
       return true
     }
   }
+  if (stepSideRailVerticalFastPath(active, dir)) return true
+  if (stepHorizontalTrackFastPath(active, dir)) return true
   const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover') ?? null
   const scope: Document | Element = openPlayerMenu ?? getActiveTvFocusScopeRoot()
   const nodes = collectFocusableNodes(scope)
@@ -994,6 +1073,13 @@ export function installTvSpatialNav(): void {
   document.addEventListener('focusout', () => {
     window.requestAnimationFrame(() => {
       if (document.querySelector('.player-iframe-native-passthrough')) return
+      if (
+        document.querySelector(
+          '.watch-tv-fullscreen .player-tv-hud.is-hidden, .cinema-theater-wrap.is-fullscreen .player-tv-hud.is-hidden',
+        )
+      ) {
+        return
+      }
       const active = document.activeElement
       const isTrappedIframe =
         active?.tagName === 'IFRAME' &&
@@ -1009,8 +1095,9 @@ export function installTvSpatialNav(): void {
   // if a third-party embed re-grabs it (Key events route to the top document via KeyHandler.kt).
   window.setInterval(() => {
     const active = document.activeElement as HTMLElement | null
+    if (!active || (active.tagName !== 'IFRAME' && !active.closest('.tv-css-carousel-copy'))) return
     syncFocusToVisibleHeroSlide(active)
-    if (!active || active.tagName !== 'IFRAME') return
+    if (active.tagName !== 'IFRAME') return
     if (document.querySelector('.player-passthrough-exit, .player-iframe-native-passthrough')) return
     releaseIframeFocus()
     const scrubber = findActiveTvPlayerScrubber()
@@ -1019,7 +1106,7 @@ export function installTvSpatialNav(): void {
     } else {
       recoverLostFocus()
     }
-  }, 300)
+  }, 1000)
 
   const isPlayerStageHandlingArrows = (active: HTMLElement | null, dir: SpatialDirection): boolean => {
     if (document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden')) return true

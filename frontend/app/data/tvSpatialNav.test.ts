@@ -335,3 +335,29 @@ test('resolveTvRemoteAction normalizes VIDAA/Smart-TV numeric keyCodes and legac
   assert.deepEqual(resolveTvRemoteAction({ keyCode: 413 }), { kind: 'media', command: 'stop' })
   assert.equal(resolveTvRemoteAction({ key: 'a', keyCode: 65 }), null)
 })
+
+test('TV side-rail peek indicator, TV paint perf overrides, and fast-path HUD guards are present', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const stylesCss = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+  const navSrc = fs.readFileSync(path.resolve(testDir, './tvSpatialNav.ts'), 'utf8')
+  const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+
+  // Hanging side-rail peek + minimalist edge grip bar
+  assert.ok(stylesCss.includes('transform: translate3d(calc(-100% + 2px), -50%, 0);'))
+  assert.ok(stylesCss.includes('.tv-side-rail::after'))
+  assert.ok(stylesCss.includes('.tv-side-rail.is-open::after'))
+
+  // TV compositor & containment performance overrides
+  assert.ok(stylesCss.includes('box-shadow: none !important;'))
+  assert.ok(stylesCss.includes('text-shadow: none !important;'))
+  assert.ok(stylesCss.includes('content-visibility: auto;'))
+
+  // Fast-path D-pad stepping and hidden-HUD focusout guard
+  assert.ok(navSrc.includes('function stepHorizontalTrackFastPath('))
+  assert.ok(navSrc.includes('function stepSideRailVerticalFastPath('))
+  assert.ok(navSrc.includes('}, 1000)'))
+
+  // Hidden HUD uses inert & aria-hidden and guards Live TV wake
+  assert.ok(stageSrc.includes("tvHudRef.current.setAttribute('inert', '')"))
+  assert.ok(stageSrc.includes("aria-hidden={!hudVisible ? 'true' : undefined}"))
+})

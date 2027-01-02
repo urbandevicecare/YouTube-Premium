@@ -2425,32 +2425,39 @@ export default function BrowseApp({
   const safeGenreIdx = genreBuckets.length > 0 ? activeGenreIdx % genreBuckets.length : 0
   const currentGenre = genreBuckets[safeGenreIdx]
 
+  const lastWatchNextSyncJsonRef = useRef('')
   useEffect(() => {
     if (typeof window === 'undefined' || !window.AndroidHub?.syncWatchNextMyList) return
-    const items = myList
-      .slice(0, 12)
-      .map((id) => effectiveCatalog.find((it) => it.id === id))
-      .filter((it): it is ApiMediaItem => Boolean(it && (it.backdrop || it.poster)))
-      .map((it) => {
-        const rawImg = sanitizeImageUrl(it.backdrop || it.poster)
-        const absImg = rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg
-        return {
-          id: it.id,
-          kind: it.format === 'movie' ? 'movie' : 'series',
-          title: it.title,
-          subtitle: Array.isArray(it.genres) ? it.genres.slice(0, 3).join(' • ') : '',
-          description: buildHeroDescription(it, 180),
-          rating: it.rating || 'MY LIST',
-          imageUrl: absImg,
-          deepLinkPath: buildTitleDetailUrl(it, true),
-          year: it.year || 0,
-        }
-      })
-    try {
-      window.AndroidHub.syncWatchNextMyList(JSON.stringify(items))
-    } catch {
-      // Ignore AndroidHub sync failure
-    }
+    const timer = window.setTimeout(() => {
+      const items = myList
+        .slice(0, 12)
+        .map((id) => effectiveCatalog.find((it) => it.id === id))
+        .filter((it): it is ApiMediaItem => Boolean(it && (it.backdrop || it.poster)))
+        .map((it) => {
+          const rawImg = sanitizeImageUrl(it.backdrop || it.poster)
+          const absImg = rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg
+          return {
+            id: it.id,
+            kind: it.format === 'movie' ? 'movie' : 'series',
+            title: it.title,
+            subtitle: Array.isArray(it.genres) ? it.genres.slice(0, 3).join(' • ') : '',
+            description: buildHeroDescription(it, 180),
+            rating: it.rating || 'MY LIST',
+            imageUrl: absImg,
+            deepLinkPath: buildTitleDetailUrl(it, true),
+            year: it.year || 0,
+          }
+        })
+      const payload = JSON.stringify(items)
+      if (payload === lastWatchNextSyncJsonRef.current) return
+      lastWatchNextSyncJsonRef.current = payload
+      try {
+        window.AndroidHub?.syncWatchNextMyList?.(payload)
+      } catch {
+        // Ignore AndroidHub sync failure
+      }
+    }, 800)
+    return () => window.clearTimeout(timer)
   }, [myList, effectiveCatalog])
 
   useEffect(() => {

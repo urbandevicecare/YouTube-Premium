@@ -432,9 +432,9 @@ export default function MediaPlayerStage({
         updateHudVisible(false)
         const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
         fallbackTarget?.focus({ preventScroll: true })
-        window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
           suppressHudFocusBumpRef.current = false
-        })
+        }, 150)
         return true
       }
       return false
@@ -542,6 +542,13 @@ export default function MediaPlayerStage({
   const updateHudVisible = (visible: boolean) => {
     hudVisibleRef.current = visible
     setHudVisible(visible)
+    if (tvHudRef.current) {
+      if (visible) {
+        tvHudRef.current.removeAttribute('inert')
+      } else {
+        tvHudRef.current.setAttribute('inert', '')
+      }
+    }
     if (!visible) {
       setSettingsOpen(false)
       setSettingsView('main')
@@ -586,9 +593,9 @@ export default function MediaPlayerStage({
           const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
           fallbackTarget?.focus({ preventScroll: true })
         }
-        window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
           suppressHudFocusBumpRef.current = false
-        })
+        }, 150)
       } else if (action === 'retry') {
         scheduleHudHideCheck(1500)
       }
@@ -665,6 +672,14 @@ export default function MediaPlayerStage({
           target.focus({ preventScroll: true })
         }
       })
+      window.setTimeout(() => {
+        if (hudVisibleRef.current && !settingsOpenRef.current) {
+          const activeNow = document.activeElement as HTMLElement | null
+          if (!activeNow || !activeNow.closest('.cinema-topbar, .skip-oped-bar, .yt-settings-glass-menu')) {
+            target.focus({ preventScroll: true })
+          }
+        }
+      }, 50)
     }
     return true
   }
@@ -1756,14 +1771,24 @@ export default function MediaPlayerStage({
 
       if (e.key === 'ArrowLeft' || e.key === 'MediaRewind' || e.keyCode === 412) {
         e.preventDefault()
+        if (!hudVisibleRef.current && Boolean(playerData?.channelId) && e.key === 'ArrowLeft') {
+          bumpTvHud(true, 5500)
+          tvPlayBtnRef.current?.focus({ preventScroll: true })
+          return
+        }
         if (st === 'iframe') seekIframeRelative(-10)
         else seekVideoRelative(-10)
-        tvScrubberRef.current?.focus({ preventScroll: true })
+        ;(tvScrubberRef.current ?? tvPlayBtnRef.current)?.focus({ preventScroll: true })
       } else if (e.key === 'ArrowRight' || e.key === 'MediaFastForward' || e.keyCode === 417) {
         e.preventDefault()
+        if (!hudVisibleRef.current && Boolean(playerData?.channelId) && e.key === 'ArrowRight') {
+          bumpTvHud(true, 5500)
+          tvPlayBtnRef.current?.focus({ preventScroll: true })
+          return
+        }
         if (st === 'iframe') seekIframeRelative(10)
         else seekVideoRelative(10)
-        tvScrubberRef.current?.focus({ preventScroll: true })
+        ;(tvScrubberRef.current ?? tvPlayBtnRef.current)?.focus({ preventScroll: true })
       } else if (e.key === 'MediaPlay' || e.keyCode === 415) {
         e.preventDefault()
         bumpTvHud(true)
@@ -1801,15 +1826,25 @@ export default function MediaPlayerStage({
         onNextRef.current()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
-        focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current)
+        bumpTvHud(true, 6500)
+        focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current, 6500)
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
+        bumpTvHud(true, 6500)
         focusFirstTopbarAction()
+        window.setTimeout(() => {
+          if (hudVisibleRef.current && !settingsOpenRef.current) {
+            const activeNow = document.activeElement as HTMLElement | null
+            if (!activeNow || !activeNow.closest('.cinema-topbar, .skip-oped-bar, .yt-settings-glass-menu')) {
+              focusFirstTopbarAction()
+            }
+          }
+        }, 40)
       }
     }
 
     const onHudFocusIn = (e: FocusEvent) => {
-      if (suppressHudFocusBumpRef.current) return
+      if (!hudVisibleRef.current || suppressHudFocusBumpRef.current) return
       const target = e.target as HTMLElement | null
       if (isIframeSource && target?.tagName === 'IFRAME') {
         rescueTrappedIframeFocus()
@@ -2477,8 +2512,10 @@ export default function MediaPlayerStage({
         <div
           ref={tvHudRef}
           class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}
+          aria-hidden={!hudVisible ? 'true' : undefined}
           onFocusCapture={() => {
-            if (!suppressHudFocusBumpRef.current) bumpTvHud(true)
+            if (!hudVisibleRef.current || suppressHudFocusBumpRef.current) return
+            bumpTvHud(true)
           }}
         >
           <div class="player-tv-hud-top">
@@ -2536,7 +2573,8 @@ export default function MediaPlayerStage({
             ref={tvControlsRowRef}
             class="player-tv-controls-row yt-controls-row"
             onFocusCapture={() => {
-              if (!suppressHudFocusBumpRef.current) bumpTvHud(true)
+              if (!hudVisibleRef.current || suppressHudFocusBumpRef.current) return
+              bumpTvHud(true)
             }}
             onKeyDown={(e) => {
               bumpTvHud(true, 6500)

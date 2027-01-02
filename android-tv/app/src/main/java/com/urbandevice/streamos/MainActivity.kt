@@ -119,12 +119,18 @@ class MainActivity : Activity() {
     private var nativeVideoHeight = 0
     private var nativeLastError: String? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile
+    private var hasMediaAudioFocus: Boolean = false
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
             focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
         ) {
+            hasMediaAudioFocus = false
             runOnUiThread {
                 exoPlayer?.pause()
+                if (nativeStreamActive) {
+                    pushNativePlayerTelemetry()
+                }
                 nowPlayingIsPlaying = false
                 BackgroundAudioService.stop(this@MainActivity)
             }
@@ -141,6 +147,13 @@ class MainActivity : Activity() {
     }
     private var lastFailedUrl: String = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
     private var mainFrameLoadHadError: Boolean = false
+    private var initialPageLoaded: Boolean = false
+    private val startupLoadTimeoutRunnable = Runnable {
+        if (!isDestroyed && !isFinishing && !initialPageLoaded && offlineOverlay.visibility != View.VISIBLE) {
+            Log.w(TAG, "Startup load timed out after ${STARTUP_LOAD_TIMEOUT_MS}ms; showing offline overlay")
+            showOfflineOverlay(webView.url ?: resolveStreamOsUrl())
+        }
+    }
     @Volatile
     private var backgroundPlayEnabled: Boolean = true
     @Volatile
@@ -160,6 +173,9 @@ class MainActivity : Activity() {
     private var foregroundWifiLock: WifiManager.WifiLock? = null
     private val animeCatalogEngine = AnimeCatalogEngine()
     private val catalogExecutor: ExecutorService = Executors.newFixedThreadPool(6)
+    private val watchNextExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var lastSyncedMyListJson: String = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private val appUpdateManager = AppUpdateManager()
     private var pendingUpdateApk: File? = null
@@ -417,9 +433,10 @@ class MainActivity : Activity() {
     }
 
     private fun requestMediaAudioFocus() {
+        if (hasMediaAudioFocus) return
         try {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(
                         PlatformAudioAttributes.Builder()
@@ -440,12 +457,14 @@ class MainActivity : Activity() {
                     AudioManager.AUDIOFOCUS_GAIN
                 )
             }
+            hasMediaAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         } catch (e: Exception) {
             Log.w(TAG, "AudioFocus request skipped: ${e.message}")
         }
     }
 
     private fun abandonMediaAudioFocus() {
+        hasMediaAudioFocus = false
         try {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -491,7 +510,9 @@ class MainActivity : Activity() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        player.setAudioAttributes(media3Attrs, true)
+        // MainActivity owns a single unified AudioFocusRequest for both WebView and ExoPlayer
+        // so ExoPlayer never steals focus from our listener and self-pauses on play().
+        player.setAudioAttributes(media3Attrs, EXOPLAYER_HANDLES_AUDIO_FOCUS)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!nativeStreamActive) return
@@ -589,6 +610,7 @@ class MainActivity : Activity() {
         if (startPositionMs > 0L && !isLive) {
             player.seekTo(startPositionMs)
         }
+        player.playWhenReady = true
         player.play()
         pushNativePlayerTelemetry()
         mainHandler.removeCallbacks(nativeTelemetryRunnable)
@@ -600,6 +622,7 @@ class MainActivity : Activity() {
         when (action) {
             "play" -> {
                 requestMediaAudioFocus()
+                player.playWhenReady = true
                 player.play()
             }
             "pause" -> player.pause()
@@ -873,11 +896,7 @@ class MainActivity : Activity() {
     }
 
     private fun defaultStreamOsUrl(): String {
-        return if (isRunningOnEmulator()) {
-            DEFAULT_EMULATOR_STREAMOS_URL
-        } else {
-            DEFAULT_LAN_STREAMOS_URL
-        }
+        return resolveDefaultStreamOsUrl(isRunningOnEmulator())
     }
 
     private fun isRunningOnEmulator(): Boolean {
@@ -903,13 +922,13 @@ class MainActivity : Activity() {
             setText(resolveStreamOsUrl())
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            hint = "http://192.168.1.2:8787"
+            hint = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
             setSingleLine(true)
             setPadding(40, 28, 40, 28)
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("StreamOS Live TV & Entertainment URL")
-            .setMessage("Enter your StreamOS server URL (e.g. http://192.168.1.2:8787 on Wi-Fi, http://10.0.2.2:8787 on Emulator, or https://...):")
+            .setMessage("Enter your StreamOS server URL (default: ${TvLauncherManager.DEFAULT_PROD_STREAMOS_URL}; LAN e.g. http://192.168.1.2:8787 or Emulator http://10.0.2.2:8787):")
             .setView(input)
             .setPositiveButton("Save & Open") { _, _ ->
                 var nextUrl = input.text?.toString()?.trim().orEmpty()
@@ -1281,7 +1300,7 @@ class MainActivity : Activity() {
             positionMs: Long,
             durationMs: Long
         ) {
-            catalogExecutor.execute {
+            watchNextExecutor.execute {
                 TvLauncherManager.updateWatchNext(
                     applicationContext,
                     id,
@@ -1298,14 +1317,16 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun syncWatchNextMyList(itemsJson: String) {
-            catalogExecutor.execute {
+            watchNextExecutor.execute {
+                if (itemsJson == lastSyncedMyListJson) return@execute
+                lastSyncedMyListJson = itemsJson
                 TvLauncherManager.syncMyListToWatchNext(applicationContext, itemsJson)
             }
         }
 
         @JavascriptInterface
         fun removeWatchNextItem(internalId: String) {
-            catalogExecutor.execute {
+            watchNextExecutor.execute {
                 TvLauncherManager.removeWatchNextItem(applicationContext, internalId)
             }
         }
@@ -1485,6 +1506,10 @@ class MainActivity : Activity() {
                 super.onPageStarted(view, url, favicon)
                 if (url != null && !url.startsWith("data:") && url != "about:blank") {
                     mainFrameLoadHadError = false
+                    if (!initialPageLoaded && view === webView) {
+                        mainHandler.removeCallbacks(startupLoadTimeoutRunnable)
+                        mainHandler.postDelayed(startupLoadTimeoutRunnable, STARTUP_LOAD_TIMEOUT_MS)
+                    }
                     if (!isAnimeHubUrl(url)) {
                         stopNativeStreamInternal()
                     }
@@ -1530,9 +1555,11 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view === webView) {
+                    mainHandler.removeCallbacks(startupLoadTimeoutRunnable)
                     updateScrollLock(url)
                 }
                 if (view === webView && !mainFrameLoadHadError) {
+                    initialPageLoaded = true
                     hideOfflineOverlay()
                 }
                 android.webkit.CookieManager.getInstance().flush()
@@ -1548,6 +1575,7 @@ class MainActivity : Activity() {
                     val failedUrl = request.url?.toString() ?: ""
                     if (failedUrl.isNotBlank() && failedUrl != "about:blank") {
                         if (view === webView) {
+                            mainHandler.removeCallbacks(startupLoadTimeoutRunnable)
                             mainFrameLoadHadError = true
                             runOnUiThread { showOfflineOverlay(failedUrl) }
                         } else if (isStreamOsView) {
@@ -1568,6 +1596,7 @@ class MainActivity : Activity() {
                     val failedUrl = request.url?.toString() ?: ""
                     if (failedUrl.isNotBlank() && failedUrl != "about:blank") {
                         if (view === webView) {
+                            mainHandler.removeCallbacks(startupLoadTimeoutRunnable)
                             mainFrameLoadHadError = true
                             runOnUiThread { showOfflineOverlay(failedUrl) }
                         } else if (isStreamOsView) {
@@ -1770,6 +1799,7 @@ class MainActivity : Activity() {
         appUpdateManager.shutdown()
         BackgroundAudioService.stop(this)
         catalogExecutor.shutdownNow()
+        watchNextExecutor.shutdownNow()
         iframePassthroughActive = false
         nativeStreamActive = false
         exoPlayer?.release()
@@ -1805,10 +1835,20 @@ class MainActivity : Activity() {
         const val APP_ASSETS_HOST = "appassets.androidplatform.net"
         const val DEFAULT_EMULATOR_STREAMOS_URL = "http://10.0.2.2:8787"
         const val DEFAULT_LAN_STREAMOS_URL = "http://192.168.1.2:8787"
+        internal const val EXOPLAYER_HANDLES_AUDIO_FOCUS = false
+        internal const val STARTUP_LOAD_TIMEOUT_MS = 18_000L
         private val CALLBACK_ID_RE = Regex("^[a-zA-Z0-9_]{1,64}$")
 
         const val ANDROID_TV_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; StreamOSTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.3.0"
+            "Mozilla/5.0 (Linux; Android 13; StreamOSTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.3.1"
+
+        internal fun resolveDefaultStreamOsUrl(isEmulator: Boolean): String {
+            return if (isEmulator) {
+                DEFAULT_EMULATOR_STREAMOS_URL
+            } else {
+                TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+            }
+        }
 
         internal fun shouldShowErrorForHttpStatus(statusCode: Int): Boolean = statusCode >= 400
 

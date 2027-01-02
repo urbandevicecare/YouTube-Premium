@@ -51,7 +51,9 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    internal const val CARD_RENDER_SCHEMA_VERSION = 7
+    internal const val CARD_RENDER_SCHEMA_VERSION = 8
+    private val WATCH_NEXT_LOCK = Any()
+    private val CHANNEL_SYNC_LOCK = Any()
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -509,71 +511,73 @@ object TvLauncherManager {
 
         var inserted = 0
         if (previewCards.isNotEmpty()) {
-            val channelId = getOrCreateDefaultChannel(context)
-            if (channelId > 0L) {
-                inserted = try {
-                    val channelProgramsUri = TvContractCompat.buildPreviewProgramsUriForChannel(channelId)
-                    context.contentResolver.delete(channelProgramsUri, null, null)
+            synchronized(CHANNEL_SYNC_LOCK) {
+                val channelId = getOrCreateDefaultChannel(context)
+                if (channelId > 0L) {
+                    inserted = try {
+                        val channelProgramsUri = TvContractCompat.buildPreviewProgramsUriForChannel(channelId)
+                        context.contentResolver.delete(channelProgramsUri, null, null)
 
-                    var count = 0
-                    val total = previewCards.size
-                    previewCards.forEachIndexed { idx, rawCard ->
-                        val card = localizeLauncherCard(rawCard)
-                        val programType = when (card.kind) {
-                            "sports", "live_tv" -> TvContractCompat.PreviewPrograms.TYPE_EVENT
-                            "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
-                            else -> TvContractCompat.PreviewPrograms.TYPE_MOVIE
-                        }
-                        val desc = buildFocusedDescription(card)
-                        val posterUri = TvLauncherCardRenderer.renderCardUri(
-                            context = context,
-                            cardId = card.id,
-                            rawImageUrl = card.imageUrl,
-                            title = card.title,
-                            subtitle = card.subtitle,
-                            description = card.description,
-                            kind = card.kind,
-                            rating = card.rating,
-                            year = card.year,
-                            isLive = card.isLive,
-                            homeLogo = card.homeLogo,
-                            awayLogo = card.awayLogo,
-                            competitionLogo = card.competitionLogo,
-                            channelLogo = card.channelLogo
-                        )
-                        val builder = PreviewProgram.Builder()
-                            .setChannelId(channelId)
-                            .setType(programType)
-                            .setTitle(card.title)
-                            .setPosterArtUri(posterUri)
-                            .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
-                            .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
-                            .setInternalProviderId(card.id)
-                            .setWeight(total - idx)
-                            .setLive(card.isLive)
+                        var count = 0
+                        val total = previewCards.size
+                        previewCards.forEachIndexed { idx, rawCard ->
+                            val card = localizeLauncherCard(rawCard)
+                            val programType = when (card.kind) {
+                                "sports", "live_tv" -> TvContractCompat.PreviewPrograms.TYPE_EVENT
+                                "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
+                                else -> TvContractCompat.PreviewPrograms.TYPE_MOVIE
+                            }
+                            val desc = buildFocusedDescription(card)
+                            val posterUri = TvLauncherCardRenderer.renderCardUri(
+                                context = context,
+                                cardId = card.id,
+                                rawImageUrl = card.imageUrl,
+                                title = card.title,
+                                subtitle = card.subtitle,
+                                description = card.description,
+                                kind = card.kind,
+                                rating = card.rating,
+                                year = card.year,
+                                isLive = card.isLive,
+                                homeLogo = card.homeLogo,
+                                awayLogo = card.awayLogo,
+                                competitionLogo = card.competitionLogo,
+                                channelLogo = card.channelLogo
+                            )
+                            val builder = PreviewProgram.Builder()
+                                .setChannelId(channelId)
+                                .setType(programType)
+                                .setTitle(card.title)
+                                .setPosterArtUri(posterUri)
+                                .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
+                                .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
+                                .setInternalProviderId(card.id)
+                                .setWeight(total - idx)
+                                .setLive(card.isLive)
 
-                        if (desc.isNotBlank()) {
-                            builder.setDescription(desc)
-                            builder.setLongDescription(desc)
+                            if (desc.isNotBlank()) {
+                                builder.setDescription(desc)
+                                builder.setLongDescription(desc)
+                            }
+                            if (card.kind == "sports") {
+                                builder.setGenre("Football")
+                            } else if (card.kind == "live_tv") {
+                                builder.setGenre("Live TV")
+                            }
+                            if (card.year > 1900) {
+                                builder.setReleaseDate(card.year.toString())
+                            }
+                            val insertedUri = context.contentResolver.insert(
+                                TvContractCompat.PreviewPrograms.CONTENT_URI,
+                                builder.build().toContentValues()
+                            )
+                            if (insertedUri != null) count++
                         }
-                        if (card.kind == "sports") {
-                            builder.setGenre("Football")
-                        } else if (card.kind == "live_tv") {
-                            builder.setGenre("Live TV")
-                        }
-                        if (card.year > 1900) {
-                            builder.setReleaseDate(card.year.toString())
-                        }
-                        val insertedUri = context.contentResolver.insert(
-                            TvContractCompat.PreviewPrograms.CONTENT_URI,
-                            builder.build().toContentValues()
-                        )
-                        if (insertedUri != null) count++
+                        count
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to update Android TV preview programs: ${e.message}")
+                        0
                     }
-                    count
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to update Android TV preview programs: ${e.message}")
-                    0
                 }
             }
         }
@@ -595,114 +599,142 @@ object TvLauncherManager {
         forceReRender: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
-        val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+        synchronized(WATCH_NEXT_LOCK) {
+            val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+            val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
 
-        val visibleMyList = deduplicateLauncherCards(
-            filterVisibleCards(myListCards, dismissedWatchNext, watchedIds)
-        )
-        val myListIdSet = visibleMyList.map { it.id }.toSet()
-        val myListTitleKeys = visibleMyList.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
-        val visibleTrending = deduplicateLauncherCards(
-            filterVisibleCards(trendingCards, dismissedWatchNext, watchedIds),
-            reservedIds = myListIdSet,
-            reservedTitleKeys = myListTitleKeys
-        ).take(6)
+            val visibleMyList = deduplicateLauncherCards(
+                filterVisibleCards(myListCards, dismissedWatchNext, watchedIds)
+            )
+            val myListIdSet = visibleMyList.map { it.id }.toSet()
+            val myListTitleKeys = visibleMyList.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
+            val visibleTrending = deduplicateLauncherCards(
+                filterVisibleCards(trendingCards, dismissedWatchNext, watchedIds),
+                reservedIds = myListIdSet,
+                reservedTitleKeys = myListTitleKeys
+            ).take(6)
 
-        val desiredIds = LinkedHashSet<String>()
-        val desiredTitleKeys = LinkedHashSet<String>()
-        visibleMyList.forEach {
-            desiredIds.add(it.id)
-            val tKey = normalizeLauncherTitleKey(it.title)
-            if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
-        }
-        visibleTrending.forEach {
-            desiredIds.add(it.id)
-            val tKey = normalizeLauncherTitleKey(it.title)
-            if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
-        }
-
-        val existing = queryAllWatchNextRows(context)
-        val existingByTitle = HashMap<String, Pair<String, ExistingWatchNextRow>>(existing.size)
-        for ((provId, row) in existing) {
-            if (row.titleKey.isNotEmpty()) {
-                val prev = existingByTitle[row.titleKey]
-                if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.second.watchNextType)) {
-                    existingByTitle[row.titleKey] = provId to row
-                }
+            val desiredIds = LinkedHashSet<String>()
+            val desiredTitleKeys = LinkedHashSet<String>()
+            visibleMyList.forEach {
+                desiredIds.add(it.id)
+                val tKey = normalizeLauncherTitleKey(it.title)
+                if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
             }
-        }
-        val now = System.currentTimeMillis()
-        val resolver = context.contentResolver
+            visibleTrending.forEach {
+                desiredIds.add(it.id)
+                val tKey = normalizeLauncherTitleKey(it.title)
+                if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
+            }
 
-        try {
-            // Upsert My List cards (WATCH_NEXT_TYPE_NEXT to avoid Android TV's hardcoded "Added to Play Next" caption)
-            visibleMyList.forEachIndexed { idx, card ->
-                val tKey = normalizeLauncherTitleKey(card.title)
-                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
-                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
-                    return@forEachIndexed
-                }
-                val values = buildWatchNextCardValues(
-                    context = context,
-                    card = card,
-                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
-                    engagementTimeMs = now - (idx * 1000L)
-                )
-                if (row != null) {
-                    if (forceReRender || row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
-                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
-                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
-                    } else {
-                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+            val existing = HashMap(queryAllWatchNextRows(context))
+            val existingByTitle = HashMap<String, Pair<String, ExistingWatchNextRow>>(existing.size)
+            for ((provId, row) in existing) {
+                if (row.titleKey.isNotEmpty()) {
+                    val prev = existingByTitle[row.titleKey]
+                    if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.second.watchNextType)) {
+                        existingByTitle[row.titleKey] = provId to row
                     }
-                } else {
-                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
             }
+            val now = System.currentTimeMillis()
+            val resolver = context.contentResolver
 
-            // Upsert Trending cards (WATCH_NEXT_TYPE_NEW) without clobbering Continue Watching or My List
-            val trendingBaseTime = now - (visibleMyList.size + 10) * 1000L
-            visibleTrending.forEachIndexed { idx, card ->
-                val tKey = normalizeLauncherTitleKey(card.title)
-                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
-                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
-                    return@forEachIndexed
-                }
-                val values = buildWatchNextCardValues(
-                    context = context,
-                    card = card,
-                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
-                    engagementTimeMs = trendingBaseTime - (idx * 1000L)
-                )
-                if (row != null) {
-                    if (forceReRender) {
-                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
-                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
-                    } else {
-                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+            try {
+                // Upsert My List cards (WATCH_NEXT_TYPE_NEXT to avoid Android TV's hardcoded "Added to Play Next" caption)
+                visibleMyList.forEachIndexed { idx, card ->
+                    val tKey = normalizeLauncherTitleKey(card.title)
+                    val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
+                    if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                        return@forEachIndexed
                     }
-                } else {
-                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                    val values = buildWatchNextCardValues(
+                        context = context,
+                        card = card,
+                        watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
+                        engagementTimeMs = now - (idx * 1000L)
+                    )
+                    val targetRowId = if (row != null) {
+                        if (forceReRender || row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
+                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                            val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                            uri?.let { ContentUris.parseId(it) } ?: row.rowId
+                        } else {
+                            resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                            row.rowId
+                        }
+                    } else {
+                        val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                        uri?.let { ContentUris.parseId(it) } ?: -1L
+                    }
+                    if (targetRowId > 0L) {
+                        val updatedRow = ExistingWatchNextRow(
+                            targetRowId,
+                            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
+                            tKey
+                        )
+                        existing[card.id] = updatedRow
+                        if (tKey.isNotEmpty()) existingByTitle[tKey] = card.id to updatedRow
+                    }
                 }
-            }
 
-            // Remove stale/dismissed/completed non-CONTINUE rows (including legacy WATCH_NEXT_TYPE_WATCHLIST rows)
-            for ((internalId, row) in existing) {
-                val isAutoRow = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW ||
-                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
-                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
-                if (!isAutoRow) continue
-                val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
-                val shouldPrune = internalId in dismissedWatchNext ||
-                    internalId in watchedIds ||
-                    (desiredIds.isNotEmpty() && !inDesired)
-                if (shouldPrune) {
-                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                // Upsert Trending cards (WATCH_NEXT_TYPE_NEW) without clobbering Continue Watching or My List
+                val trendingBaseTime = now - (visibleMyList.size + 10) * 1000L
+                visibleTrending.forEachIndexed { idx, card ->
+                    val tKey = normalizeLauncherTitleKey(card.title)
+                    val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
+                    if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                        return@forEachIndexed
+                    }
+                    val values = buildWatchNextCardValues(
+                        context = context,
+                        card = card,
+                        watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
+                        engagementTimeMs = trendingBaseTime - (idx * 1000L)
+                    )
+                    val targetRowId = if (row != null) {
+                        if (forceReRender) {
+                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                            val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                            uri?.let { ContentUris.parseId(it) } ?: row.rowId
+                        } else {
+                            resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                            row.rowId
+                        }
+                    } else {
+                        val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                        uri?.let { ContentUris.parseId(it) } ?: -1L
+                    }
+                    if (targetRowId > 0L) {
+                        val updatedRow = ExistingWatchNextRow(
+                            targetRowId,
+                            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
+                            tKey
+                        )
+                        existing[card.id] = updatedRow
+                        if (tKey.isNotEmpty()) existingByTitle[tKey] = card.id to updatedRow
+                    }
                 }
+
+                // Remove stale/dismissed/completed non-CONTINUE rows (including legacy WATCH_NEXT_TYPE_WATCHLIST rows)
+                for ((internalId, row) in existing) {
+                    val isAutoRow = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW ||
+                        row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
+                        row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
+                    if (!isAutoRow) continue
+                    val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
+                    val shouldPrune = internalId in dismissedWatchNext ||
+                        internalId in watchedIds ||
+                        (desiredIds.isNotEmpty() && !inDesired)
+                    if (shouldPrune) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                    }
+                }
+                // Post-sync dedupe sweep removes any duplicate rows by ID or normalized title
+                queryAllWatchNextRows(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "WatchNext feed sync skipped: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "WatchNext feed sync skipped: ${e.message}")
         }
     }
 
@@ -714,73 +746,91 @@ object TvLauncherManager {
         } catch (_: Exception) {
             return
         }
-        val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
-        val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
-        val visible = deduplicateLauncherCards(
-            filterVisibleCards(cards, dismissedWatchNext, watchedIds)
-        )
-        val desiredIds = visible.map { it.id }.toSet()
-        val desiredTitleKeys = visible.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
-        val existing = queryAllWatchNextRows(context)
-        val existingByTitle = HashMap<String, ExistingWatchNextRow>(existing.size)
-        for ((_, row) in existing) {
-            if (row.titleKey.isNotEmpty()) {
-                val prev = existingByTitle[row.titleKey]
-                if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.watchNextType)) {
-                    existingByTitle[row.titleKey] = row
-                }
-            }
-        }
-        val now = System.currentTimeMillis()
-        val resolver = context.contentResolver
-
-        try {
-            visible.forEachIndexed { idx, card ->
-                val tKey = normalizeLauncherTitleKey(card.title)
-                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey] else null
-                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
-                    return@forEachIndexed
-                }
-                val values = buildWatchNextCardValues(
-                    context = context,
-                    card = card,
-                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
-                    engagementTimeMs = now - (idx * 1000L)
-                )
-                if (row != null) {
-                    if (row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
-                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
-                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
-                    } else {
-                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+        synchronized(WATCH_NEXT_LOCK) {
+            val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+            val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+            val visible = deduplicateLauncherCards(
+                filterVisibleCards(cards, dismissedWatchNext, watchedIds)
+            )
+            val desiredIds = visible.map { it.id }.toSet()
+            val desiredTitleKeys = visible.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
+            val existing = HashMap(queryAllWatchNextRows(context))
+            val existingByTitle = HashMap<String, ExistingWatchNextRow>(existing.size)
+            for ((_, row) in existing) {
+                if (row.titleKey.isNotEmpty()) {
+                    val prev = existingByTitle[row.titleKey]
+                    if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.watchNextType)) {
+                        existingByTitle[row.titleKey] = row
                     }
-                } else {
-                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
             }
-            for ((internalId, row) in existing) {
-                val isMyListType = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
-                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
-                val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
-                if (isMyListType && !inDesired) {
-                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+            val now = System.currentTimeMillis()
+            val resolver = context.contentResolver
+
+            try {
+                visible.forEachIndexed { idx, card ->
+                    val tKey = normalizeLauncherTitleKey(card.title)
+                    val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey] else null
+                    if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                        return@forEachIndexed
+                    }
+                    val values = buildWatchNextCardValues(
+                        context = context,
+                        card = card,
+                        watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
+                        engagementTimeMs = now - (idx * 1000L)
+                    )
+                    val targetRowId = if (row != null) {
+                        if (row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
+                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                            val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                            uri?.let { ContentUris.parseId(it) } ?: row.rowId
+                        } else {
+                            resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                            row.rowId
+                        }
+                    } else {
+                        val uri = resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                        uri?.let { ContentUris.parseId(it) } ?: -1L
+                    }
+                    if (targetRowId > 0L) {
+                        val updatedRow = ExistingWatchNextRow(
+                            targetRowId,
+                            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
+                            tKey
+                        )
+                        existing[card.id] = updatedRow
+                        if (tKey.isNotEmpty()) existingByTitle[tKey] = updatedRow
+                    }
                 }
+                for ((internalId, row) in existing) {
+                    val isMyListType = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
+                        row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
+                    val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
+                    if (isMyListType && !inDesired) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                    }
+                }
+                queryAllWatchNextRows(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "syncMyListToWatchNext skipped: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "syncMyListToWatchNext skipped: ${e.message}")
         }
     }
 
     @SuppressLint("RestrictedApi")
     fun removeWatchNextItem(context: Context, internalId: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || internalId.isBlank()) return
-        try {
-            val existingRowId = findWatchNextRowId(context, internalId)
-            if (existingRowId > 0L) {
-                context.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
+        synchronized(WATCH_NEXT_LOCK) {
+            try {
+                val existingRowId = findWatchNextRowId(context, internalId)
+                if (existingRowId > 0L) {
+                    context.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
+                }
+                queryAllWatchNextRows(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "removeWatchNextItem skipped: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "removeWatchNextItem skipped: ${e.message}")
         }
     }
 
@@ -848,82 +898,96 @@ object TvLauncherManager {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (internalId.isBlank() || title.isBlank() || durationMs <= 0L) return
 
-        val resolver = context.contentResolver
-        try {
-            val existingRowId = findWatchNextRowId(context, internalId)
-            val completed = positionMs >= (durationMs * 0.95).toLong()
-            if (completed) {
-                recordWatchedCompletedId(context, internalId)
+        synchronized(WATCH_NEXT_LOCK) {
+            val resolver = context.contentResolver
+            try {
+                val directRowId = findWatchNextRowId(context, internalId)
+                val existingRowId = if (directRowId > 0L) {
+                    directRowId
+                } else {
+                    val titleKey = normalizeLauncherTitleKey(title)
+                    if (titleKey.isNotEmpty()) {
+                        queryAllWatchNextRows(context).values.firstOrNull { it.titleKey == titleKey }?.rowId ?: -1L
+                    } else {
+                        -1L
+                    }
+                }
+                val completed = positionMs >= (durationMs * 0.95).toLong()
+                if (completed) {
+                    recordWatchedCompletedId(context, internalId)
+                    if (existingRowId > 0L) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
+                    }
+                    queryAllWatchNextRows(context)
+                    return
+                }
+
+                // Actively watching clears prior dismissal/watched state so resume stays visible
+                clearDismissedWatchNextId(context, internalId)
+                clearWatchedCompletedId(context, internalId)
+
+                val progType = if (kind == "movie") {
+                    TvContractCompat.WatchNextPrograms.TYPE_MOVIE
+                } else {
+                    TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
+                }
+                val safePath = if (deepLinkPath.startsWith("/") && !deepLinkPath.startsWith("//")) deepLinkPath else "/"
+                val progressRatio = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                val minsLeft = if (durationMs >= 60_000L) {
+                    ((durationMs - positionMs).coerceAtLeast(0L) / 60_000L).coerceAtLeast(1L)
+                } else {
+                    0L
+                }
+                val cleanSub = subtitle.trim()
+                val enrichedSubtitle = if (minsLeft > 0L) {
+                    if (cleanSub.isNotEmpty()) "$cleanSub • ${minsLeft}m left" else "${minsLeft}m left"
+                } else {
+                    cleanSub
+                }
+                val builder = WatchNextProgram.Builder()
+                    .setType(progType)
+                    .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+                    .setLastEngagementTimeUtcMillis(System.currentTimeMillis())
+                    .setLastPlaybackPositionMillis(positionMs.coerceIn(0L, durationMs).toInt())
+                    .setDurationMillis(durationMs.coerceAtLeast(1L).toInt())
+                    .setTitle(title)
+                    .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9)
+                    .setIntentUri(Uri.parse(buildDeepLinkUri(safePath)))
+                    .setInternalProviderId(internalId)
+
+                if (enrichedSubtitle.isNotBlank()) {
+                    val safeDesc = enrichedSubtitle.take(200)
+                    builder.setDescription(safeDesc)
+                    builder.setLongDescription(safeDesc)
+                }
+                if (imageUrl.isNotBlank() || title.isNotBlank()) {
+                    val posterUri = TvLauncherCardRenderer.renderCardUri(
+                        context = context,
+                        cardId = internalId,
+                        rawImageUrl = imageUrl,
+                        title = title,
+                        subtitle = enrichedSubtitle,
+                        description = "",
+                        kind = kind,
+                        rating = "",
+                        year = 0,
+                        isLive = false,
+                        progressRatio = progressRatio
+                    )
+                    if (posterUri != Uri.EMPTY) {
+                        builder.setPosterArtUri(posterUri)
+                    }
+                }
+                val values = builder.build().toContentValues()
                 if (existingRowId > 0L) {
-                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
+                    resolver.update(TvContractCompat.buildWatchNextProgramUri(existingRowId), values, null, null)
+                } else {
+                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
-                return
+                queryAllWatchNextRows(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "WatchNext update skipped: ${e.message}")
             }
-
-            // Actively watching clears prior dismissal/watched state so resume stays visible
-            clearDismissedWatchNextId(context, internalId)
-            clearWatchedCompletedId(context, internalId)
-
-            val progType = if (kind == "movie") {
-                TvContractCompat.WatchNextPrograms.TYPE_MOVIE
-            } else {
-                TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
-            }
-            val safePath = if (deepLinkPath.startsWith("/") && !deepLinkPath.startsWith("//")) deepLinkPath else "/"
-            val progressRatio = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-            val minsLeft = if (durationMs >= 60_000L) {
-                ((durationMs - positionMs).coerceAtLeast(0L) / 60_000L).coerceAtLeast(1L)
-            } else {
-                0L
-            }
-            val cleanSub = subtitle.trim()
-            val enrichedSubtitle = if (minsLeft > 0L) {
-                if (cleanSub.isNotEmpty()) "$cleanSub • ${minsLeft}m left" else "${minsLeft}m left"
-            } else {
-                cleanSub
-            }
-            val builder = WatchNextProgram.Builder()
-                .setType(progType)
-                .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
-                .setLastEngagementTimeUtcMillis(System.currentTimeMillis())
-                .setLastPlaybackPositionMillis(positionMs.coerceIn(0L, durationMs).toInt())
-                .setDurationMillis(durationMs.coerceAtLeast(1L).toInt())
-                .setTitle(title)
-                .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9)
-                .setIntentUri(Uri.parse(buildDeepLinkUri(safePath)))
-                .setInternalProviderId(internalId)
-
-            if (enrichedSubtitle.isNotBlank()) {
-                val safeDesc = enrichedSubtitle.take(200)
-                builder.setDescription(safeDesc)
-                builder.setLongDescription(safeDesc)
-            }
-            if (imageUrl.isNotBlank() || title.isNotBlank()) {
-                val posterUri = TvLauncherCardRenderer.renderCardUri(
-                    context = context,
-                    cardId = internalId,
-                    rawImageUrl = imageUrl,
-                    title = title,
-                    subtitle = enrichedSubtitle,
-                    description = "",
-                    kind = kind,
-                    rating = "",
-                    year = 0,
-                    isLive = false,
-                    progressRatio = progressRatio
-                )
-                if (posterUri != Uri.EMPTY) {
-                    builder.setPosterArtUri(posterUri)
-                }
-            }
-            val values = builder.build().toContentValues()
-            if (existingRowId > 0L) {
-                resolver.update(TvContractCompat.buildWatchNextProgramUri(existingRowId), values, null, null)
-            } else {
-                resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "WatchNext update skipped: ${e.message}")
         }
     }
 
