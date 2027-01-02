@@ -15,7 +15,7 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
-import { resolveFullscreenPlayerBackAction } from '../data/tvBackNav'
+import { resolveFullscreenPlayerBackAction, resolvePlayerUpAction } from '../data/tvBackNav'
 import {
   buildHlsPlayerConfig,
   decideHlsFatalRecovery,
@@ -549,6 +549,14 @@ export default function MediaPlayerStage({
         tvHudRef.current.setAttribute('inert', '')
       }
     }
+    const topbarEl = findPlayerStageContainer()?.querySelector<HTMLElement>('.cinema-topbar') ?? null
+    if (topbarEl) {
+      if (visible) {
+        topbarEl.removeAttribute('inert')
+      } else {
+        topbarEl.setAttribute('inert', '')
+      }
+    }
     if (!visible) {
       setSettingsOpen(false)
       setSettingsView('main')
@@ -645,6 +653,7 @@ export default function MediaPlayerStage({
   }
 
   const focusTopbarButton = (preferRight = false): boolean => {
+    if (!hudVisibleRef.current || settingsOpenRef.current) return false
     const stageEl = findPlayerStageContainer()
     if (!stageEl) return false
     bumpTvHud(true, 6500)
@@ -666,21 +675,6 @@ export default function MediaPlayerStage({
     const myListBtn = topbarButtons.find((el) => el.classList.contains('cinema-mylist-icon-btn')) ?? null
     const target = preferRight ? (myListBtn ?? topbarButtons[topbarButtons.length - 1]) : topbarButtons[0]
     target.focus({ preventScroll: true })
-    if (typeof window !== 'undefined') {
-      window.requestAnimationFrame(() => {
-        if (hudVisibleRef.current && !settingsOpenRef.current) {
-          target.focus({ preventScroll: true })
-        }
-      })
-      window.setTimeout(() => {
-        if (hudVisibleRef.current && !settingsOpenRef.current) {
-          const activeNow = document.activeElement as HTMLElement | null
-          if (!activeNow || !activeNow.closest('.cinema-topbar, .skip-oped-bar, .yt-settings-glass-menu')) {
-            target.focus({ preventScroll: true })
-          }
-        }
-      }, 50)
-    }
     return true
   }
 
@@ -1756,10 +1750,22 @@ export default function MediaPlayerStage({
               e.preventDefault()
               e.stopPropagation()
               const preferRight = Boolean(active.closest('.yt-controls-right'))
-              if (tvScrubberRef.current && !preferRight) {
+              const upAction = resolvePlayerUpAction({
+                hudVisible: hudVisibleRef.current,
+                isLive: Boolean(playerData?.channelId) || !tvScrubberRef.current,
+                sourceZone: preferRight ? 'controls_right' : 'controls_center',
+              })
+              if (upAction === 'wake_hud') {
+                bumpTvHud(true, 6500)
+                focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current, 6500)
+              } else if (upAction === 'focus_scrubber') {
                 focusHudControl(tvScrubberRef.current, 6500)
-              } else if (!focusTopbarButton(preferRight) && tvScrubberRef.current) {
-                focusHudControl(tvScrubberRef.current, 6500)
+              } else if (upAction === 'focus_topbar_right') {
+                if (!focusTopbarButton(true) && tvScrubberRef.current) {
+                  focusHudControl(tvScrubberRef.current, 6500)
+                }
+              } else {
+                focusTopbarButton(false)
               }
             }
           }
@@ -1830,16 +1836,17 @@ export default function MediaPlayerStage({
         focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current, 6500)
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
-        bumpTvHud(true, 6500)
-        focusFirstTopbarAction()
-        window.setTimeout(() => {
-          if (hudVisibleRef.current && !settingsOpenRef.current) {
-            const activeNow = document.activeElement as HTMLElement | null
-            if (!activeNow || !activeNow.closest('.cinema-topbar, .skip-oped-bar, .yt-settings-glass-menu')) {
-              focusFirstTopbarAction()
-            }
-          }
-        }, 40)
+        const upAction = resolvePlayerUpAction({
+          hudVisible: hudVisibleRef.current,
+          isLive: Boolean(playerData?.channelId),
+          sourceZone: 'stage',
+        })
+        if (upAction === 'wake_hud') {
+          bumpTvHud(true, 6500)
+          focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current, 6500)
+        } else {
+          focusFirstTopbarAction()
+        }
       }
     }
 
@@ -2557,7 +2564,17 @@ export default function MediaPlayerStage({
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault()
                   e.stopPropagation()
-                  focusTopbarButton(false)
+                  const upAction = resolvePlayerUpAction({
+                    hudVisible: hudVisibleRef.current,
+                    isLive: opts.isLive,
+                    sourceZone: 'scrubber',
+                  })
+                  if (upAction === 'wake_hud') {
+                    bumpTvHud(true, 6500)
+                    focusHudControl(tvScrubberRef.current ?? tvPlayBtnRef.current, 6500)
+                  } else {
+                    focusTopbarButton(false)
+                  }
                 }
               }}
             >
@@ -2583,14 +2600,22 @@ export default function MediaPlayerStage({
                 e.stopPropagation()
                 const activeEl = e.target as HTMLElement | null
                 const preferRight = Boolean(activeEl?.closest('.yt-controls-right'))
-                if (!opts.isLive && tvScrubberRef.current && !preferRight) {
+                const upAction = resolvePlayerUpAction({
+                  hudVisible: hudVisibleRef.current,
+                  isLive: opts.isLive || !tvScrubberRef.current,
+                  sourceZone: preferRight ? 'controls_right' : 'controls_center',
+                })
+                if (upAction === 'wake_hud') {
+                  bumpTvHud(true, 6500)
+                  focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current, 6500)
+                } else if (upAction === 'focus_scrubber') {
                   focusHudControl(tvScrubberRef.current, 6500)
-                } else if (!opts.isLive && tvScrubberRef.current && preferRight) {
-                  if (!focusTopbarButton(true)) {
+                } else if (upAction === 'focus_topbar_right') {
+                  if (!focusTopbarButton(true) && tvScrubberRef.current) {
                     focusHudControl(tvScrubberRef.current, 6500)
                   }
                 } else {
-                  focusTopbarButton(preferRight)
+                  focusTopbarButton(false)
                 }
               }
             }}

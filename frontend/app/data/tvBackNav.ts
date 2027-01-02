@@ -67,3 +67,22 @@ export function resolveFullscreenPlayerBackAction(
   if (state.hudVisible) return 'hide_hud'
   return 'close_player'
 }
+
+export type PlayerUpSourceZone = 'stage' | 'scrubber' | 'controls_center' | 'controls_right' | 'skip_bar'
+export type PlayerUpAction = 'wake_hud' | 'focus_scrubber' | 'focus_topbar_left' | 'focus_topbar_right'
+
+/**
+ * Deterministic D-Pad Up routing inside the TV player:
+ * never jump straight to topbar buttons while the HUD is hidden (wake the HUD first);
+ * when the HUD is visible, route synchronously to scrubber or topbar.
+ */
+export function resolvePlayerUpAction(input: {
+  hudVisible: boolean
+  isLive: boolean
+  sourceZone: PlayerUpSourceZone
+}): PlayerUpAction {
+  if (!input.hudVisible) return 'wake_hud'
+  if (input.sourceZone === 'controls_right') return 'focus_topbar_right'
+  if (input.sourceZone === 'controls_center' && !input.isLive) return 'focus_scrubber'
+  return 'focus_topbar_left'
+}

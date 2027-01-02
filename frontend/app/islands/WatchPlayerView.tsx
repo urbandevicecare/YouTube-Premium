@@ -1186,6 +1186,7 @@ export default function WatchPlayerView({
         <div
           key="topbar"
           class={`cinema-topbar tv-hud-overlay cinema-topbar-netflix${tvHudVisible ? '' : ' is-hidden'}`}
+          aria-hidden={!tvHudVisible ? 'true' : undefined}
           onMouseEnter={() => setTvHudVisible(true)}
           onMouseMove={() => setTvHudVisible(true)}
         >

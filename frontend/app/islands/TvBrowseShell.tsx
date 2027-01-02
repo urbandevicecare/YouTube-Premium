@@ -687,6 +687,21 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     setExitToastVisible(false)
   }
 
+  const focusActiveTvRailItem = (): boolean => {
+    const rail = tvRailRef.current
+    if (!rail) return false
+    rail.inert = false
+    rail.removeAttribute('inert')
+    rail.removeAttribute('aria-hidden')
+    const target =
+      (rail.querySelector('.tv-rail-item[aria-current="page"]') as HTMLElement | null) ??
+      (rail.querySelector('.tv-rail-item.active') as HTMLElement | null) ??
+      (rail.querySelector('.tv-rail-item') as HTMLElement | null)
+    if (!target) return false
+    target.focus({ preventScroll: true })
+    return document.activeElement === target
+  }
+
   const openTvMenu = (): boolean => {
     if (activeWatchRef.current) return false
     clearExitConfirm()
@@ -703,14 +718,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
     setTvMenuOpen(true)
     if (typeof window !== 'undefined') {
-      window.requestAnimationFrame(() => {
-        const rail = tvRailRef.current
-        if (!rail) return
-        const target =
-          (rail.querySelector('.tv-rail-item.active') as HTMLElement | null) ??
-          (rail.querySelector('.tv-rail-item') as HTMLElement | null)
-        target?.focus({ preventScroll: true })
-      })
+      focusActiveTvRailItem()
     }
     return true
   }
@@ -1408,6 +1416,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const rail = tvRailRef.current
     if (!rail) return
     rail.inert = !tvMenuOpen
+    if (tvMenuOpen && !activeWatch && !rail.contains(document.activeElement)) {
+      focusActiveTvRailItem()
+    }
   }, [tvMenuOpen, activeWatch])
 
   useEffect(() => {
@@ -3621,6 +3632,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               type="button"
               class={`tv-rail-item tv-rail-account${nav === 'account' ? ' active' : ''}`}
               aria-label={currentUser ? currentUser.displayName || 'Account' : 'Sign In'}
+              aria-current={nav === 'account' ? 'page' : undefined}
               onClick={() => switchNav('account')}
             >
               <span class="tv-rail-icon">

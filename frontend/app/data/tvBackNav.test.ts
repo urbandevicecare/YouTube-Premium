@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   resolveFullscreenPlayerBackAction,
+  resolvePlayerUpAction,
   resolveTvBackAction,
   type TvBackNavState,
 } from './tvBackNav.ts'
@@ -149,4 +150,22 @@ test('resolveFullscreenPlayerBackAction dismisses settings, passthrough, and vis
     }),
     'close_player',
   )
+})
+
+test('resolvePlayerUpAction wakes hidden HUD first and navigates synchronously when HUD is visible', () => {
+  // Hidden HUD always wakes controls instead of jumping directly to topbar
+  assert.equal(resolvePlayerUpAction({ hudVisible: false, isLive: true, sourceZone: 'stage' }), 'wake_hud')
+  assert.equal(resolvePlayerUpAction({ hudVisible: false, isLive: false, sourceZone: 'stage' }), 'wake_hud')
+  assert.equal(resolvePlayerUpAction({ hudVisible: false, isLive: false, sourceZone: 'controls_center' }), 'wake_hud')
+  assert.equal(resolvePlayerUpAction({ hudVisible: false, isLive: false, sourceZone: 'controls_right' }), 'wake_hud')
+  assert.equal(resolvePlayerUpAction({ hudVisible: false, isLive: false, sourceZone: 'scrubber' }), 'wake_hud')
+
+  // Visible HUD routes deterministically to scrubber or topbar
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: false, sourceZone: 'controls_center' }), 'focus_scrubber')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: true, sourceZone: 'controls_center' }), 'focus_topbar_left')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: false, sourceZone: 'controls_right' }), 'focus_topbar_right')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: true, sourceZone: 'controls_right' }), 'focus_topbar_right')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: false, sourceZone: 'scrubber' }), 'focus_topbar_left')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: true, sourceZone: 'stage' }), 'focus_topbar_left')
+  assert.equal(resolvePlayerUpAction({ hudVisible: true, isLive: false, sourceZone: 'skip_bar' }), 'focus_topbar_left')
 })

@@ -357,7 +357,27 @@ test('TV side-rail peek indicator, TV paint perf overrides, and fast-path HUD gu
   assert.ok(navSrc.includes('function stepSideRailVerticalFastPath('))
   assert.ok(navSrc.includes('}, 1000)'))
 
-  // Hidden HUD uses inert & aria-hidden and guards Live TV wake
+  // Hidden HUD uses inert & aria-hidden and routes Up deterministically without 40ms/50ms retries
   assert.ok(stageSrc.includes("tvHudRef.current.setAttribute('inert', '')"))
   assert.ok(stageSrc.includes("aria-hidden={!hudVisible ? 'true' : undefined}"))
+  assert.ok(stageSrc.includes('resolvePlayerUpAction('))
+  assert.ok(stageSrc.includes('if (!hudVisibleRef.current || settingsOpenRef.current) return false'))
+  assert.equal(stageSrc.includes('focusFirstTopbarAction()\n        }, 40)'), false)
+  assert.equal(stageSrc.includes('target.focus({ preventScroll: true })\n          }\n        }\n      }, 50)'), false)
+})
+
+test('opening TV side rail synchronously clears inert and focuses active menu item', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  for (const rel of ['../islands/TvBrowseShell.tsx', '../islands/BrowseApp.tsx']) {
+    const src = fs.readFileSync(path.resolve(testDir, rel), 'utf8')
+    assert.ok(src.includes('const focusActiveTvRailItem = (): boolean =>'), `${rel} must define focusActiveTvRailItem`)
+    assert.ok(src.includes('rail.inert = false'), `${rel} must clear rail.inert synchronously before focusing`)
+    assert.ok(src.includes(".tv-rail-item[aria-current=\"page\"]"), `${rel} must prefer aria-current="page" rail item`)
+    assert.ok(src.includes('.tv-rail-item.active'), `${rel} must fall back to .tv-rail-item.active`)
+    assert.ok(src.includes("aria-current={nav === 'account' ? 'page' : undefined}"), `${rel} must set aria-current on Account rail item`)
+    assert.ok(
+      src.includes('if (tvMenuOpen && !activeWatch && !rail.contains(document.activeElement))'),
+      `${rel} must guarantee rail focus after tvMenuOpen commits`,
+    )
+  }
 })
